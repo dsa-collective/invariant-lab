@@ -24,4 +24,4 @@ class BaseInferencer(ABC):
         Returns:
             A list of inferred Invariant candidates.
         """
-        pass
+        raise NotImplementedError

@@ -8,16 +8,23 @@ repos:
       - id: check-json
       - id: check-added-large-files
 
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.4.8
+  - repo: local
     hooks:
       - id: ruff
-        args: [ --fix, --exit-non-zero-on-fix ]
+        name: ruff
+        entry: uv run ruff check --fix --exit-non-zero-on-fix
+        language: system
+        types: [python]
+        require_serial: true
       - id: ruff-format
-
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.10.0
-    hooks:
+        name: ruff-format
+        entry: uv run ruff format
+        language: system
+        types: [python]
+        require_serial: true
       - id: mypy
-        additional_dependencies: [pytest]
-        args: [--strict, --ignore-missing-imports]
+        name: mypy
+        entry: uv run mypy
+        language: system
+        types: [python]
+        require_serial: true

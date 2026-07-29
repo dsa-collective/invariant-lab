@@ -48,3 +48,10 @@ def test_interface_implementations() -> None:
 
     results = validator.validate([], [])
     assert results == []
+
+    # Verify that calling base methods directly raises NotImplementedError
+    with pytest.raises(NotImplementedError):
+        BaseInferencer.infer(inferencer, "def foo(): pass")
+
+    with pytest.raises(NotImplementedError):
+        BaseValidator.validate(validator, [], [])

@@ -1,6 +1,6 @@
 """Domain models representing program points, invariants, and validation results."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
@@ -17,10 +17,10 @@ class ProgramPointKind(StrEnum):
 class InvariantKind(StrEnum):
     """The kind of invariant predicate."""
 
-    RANGE = "RANGE"
-    EQUALITY = "EQUALITY"
-    ORDERING = "ORDERING"
-    MEMBERSHIP = "MEMBERSHIP"
+    RANGE = "range"
+    EQUALITY = "equality"
+    ORDERING = "ordering"
+    MEMBERSHIP = "membership"
 
 
 @dataclass(frozen=True)
@@ -33,9 +33,15 @@ class ProgramPoint:
         line_number: The line number in the source file, if available.
     """
 
-    kind: ProgramPointKind | str
+    kind: ProgramPointKind
     name: str
     line_number: int | None = None
+
+    def __post_init__(self) -> None:
+        """Validate properties and coerce kind to ProgramPointKind."""
+        object.__setattr__(self, "kind", ProgramPointKind(self.kind))
+        if self.line_number is not None and self.line_number < 0:
+            raise ValueError("line_number cannot be negative")
 
 
 @dataclass(frozen=True)
@@ -51,8 +57,14 @@ class Invariant:
 
     expression: str
     program_point: ProgramPoint
-    kind: InvariantKind | str
+    kind: InvariantKind
     description: str | None = None
+
+    def __post_init__(self) -> None:
+        """Validate properties and coerce kind to InvariantKind."""
+        object.__setattr__(self, "kind", InvariantKind(self.kind))
+        if not self.expression:
+            raise ValueError("expression cannot be empty")
 
 
 @dataclass(frozen=True)
@@ -68,4 +80,9 @@ class InvariantResult:
 
     invariant: Invariant
     is_held: bool
-    counterexample: dict[str, Any] | None = None
+    counterexample: dict[str, Any] | None = field(default=None, compare=False, hash=False)
+
+    def __post_init__(self) -> None:
+        """Validate that a held invariant has no counterexample."""
+        if self.is_held and self.counterexample is not None:
+            raise ValueError("A held invariant cannot have a counterexample")

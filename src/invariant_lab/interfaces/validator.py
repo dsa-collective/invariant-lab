@@ -26,4 +26,4 @@ class BaseValidator(ABC):
         Returns:
             A list of InvariantResult objects indicating whether each invariant held.
         """
-        pass
+        raise NotImplementedError
