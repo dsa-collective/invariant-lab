@@ -1,10 +1,34 @@
-# Invariant Lab
+# invariant-lab
 
 An engine for inferring and validating program invariants from code structure and execution traces.
 
+## Development Setup
+
+To set up the development environment, install the package and its development dependencies:
+
+```bash
+uv sync --all-extras
+```
+
+To run linting and type checking:
+
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy src tests
+```
+
+## Running Tests
+
+To run the test suite:
+
+```bash
+uv run pytest
+```
+
 ## Usage
 
-Below is a simple example showing how to subclass `BaseInferencer` and `BaseValidator` to define custom inference and validation pipelines:
+Define custom inference and validation pipelines by subclassing `BaseInferencer` and `BaseValidator`:
 
 ```python
 from typing import Any
@@ -24,3 +48,7 @@ class SimpleValidator(BaseValidator):
         # Custom logic to evaluate invariants against execution traces
         return []
 ```
+
+## License
+
+This project is licensed under the MIT License - see the LICENSE file for details.
