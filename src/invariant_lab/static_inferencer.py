@@ -226,11 +226,8 @@ class StaticInferencer(BaseInferencer):
                             start_val = "0"
                             if self.statements_stack:
                                 current_body = self.statements_stack[-1]
-                                try:
-                                    loop_idx = current_body.index(loop_node)
-                                    preceding = current_body[:loop_idx]
-                                except ValueError:
-                                    preceding = []
+                                loop_idx = current_body.index(loop_node)
+                                preceding = current_body[:loop_idx]
 
                                 for stmt in reversed(preceding):
                                     found_init = False
