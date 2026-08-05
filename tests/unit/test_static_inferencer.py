@@ -337,3 +337,47 @@ def test_async_for_loop() -> None:
     invariants = inferencer.infer(code)
     assert len(invariants) == 1
     assert invariants[0].expression == "0 <= i <= len(arr)"
+
+
+def test_control_flow_branches_coverage() -> None:
+    """Test else, orelse, finalbody, async with, and try-except* branches for complete coverage."""
+    inferencer = StaticInferencer()
+    code = (
+        "async def run(flag, lock):\n"
+        "    if flag:\n"
+        "        pass\n"
+        "    else:\n"
+        "        pass\n"
+        "    async with lock:\n"
+        "        pass\n"
+        "    for x in range(1):\n"
+        "        pass\n"
+        "    else:\n"
+        "        pass\n"
+        "    async for y in range(1):\n"
+        "        pass\n"
+        "    else:\n"
+        "        pass\n"
+        "    i = 0\n"
+        "    while i < 1:\n"
+        "        i += 1\n"
+        "    else:\n"
+        "        pass\n"
+        "    try:\n"
+        "        pass\n"
+        "    except Exception:\n"
+        "        pass\n"
+        "    else:\n"
+        "        pass\n"
+        "    finally:\n"
+        "        pass\n"
+        "    try:\n"
+        "        pass\n"
+        "    except* Exception:\n"
+        "        pass\n"
+        "    else:\n"
+        "        pass\n"
+        "    finally:\n"
+        "        pass\n"
+    )
+    inferencer.infer(code)

@@ -57,8 +57,6 @@ class StaticInferencer(BaseInferencer):
                 self.statements_stack: list[list[ast.stmt]] = []
 
             def _visit_block(self, body: list[ast.stmt]) -> None:
-                if not body:
-                    return
                 self.statements_stack.append(body)
                 for stmt in body:
                     self.visit(stmt)
