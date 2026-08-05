@@ -12,6 +12,18 @@ from invariant_lab.models.domain import (
 )
 
 
+def _get_loop_children(node: ast.AST) -> list[ast.AST]:
+    """Return all descendant AST nodes within `node` excluding those inside nested loops."""
+    children: list[ast.AST] = []
+    stack = list(ast.iter_child_nodes(node))
+    while stack:
+        curr = stack.pop()
+        children.append(curr)
+        if not isinstance(curr, (ast.For, ast.AsyncFor, ast.While)):
+            stack.extend(ast.iter_child_nodes(curr))
+    return children
+
+
 class StaticInferencer(BaseInferencer):
     """AST-based static loop invariant candidate generator."""
 
@@ -34,10 +46,7 @@ class StaticInferencer(BaseInferencer):
             A list of inferred Invariant candidates.
         """
         self.program_points = []
-        try:
-            tree = ast.parse(source_code)
-        except SyntaxError:
-            return []
+        tree = ast.parse(source_code)
 
         invariants: list[Invariant] = []
 
@@ -47,10 +56,16 @@ class StaticInferencer(BaseInferencer):
                 self.current_function: str = "module"
                 self.statements_stack: list[list[ast.stmt]] = []
 
-            def visit_Module(self, node: ast.Module) -> None:
-                self.statements_stack.append(node.body)
-                self.generic_visit(node)
+            def _visit_block(self, body: list[ast.stmt]) -> None:
+                if not body:
+                    return
+                self.statements_stack.append(body)
+                for stmt in body:
+                    self.visit(stmt)
                 self.statements_stack.pop()
+
+            def visit_Module(self, node: ast.Module) -> None:
+                self._visit_block(node.body)
 
             def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
                 entry_point = ProgramPoint(
@@ -62,11 +77,9 @@ class StaticInferencer(BaseInferencer):
 
                 old_func = self.current_function
                 self.current_function = node.name
-                self.statements_stack.append(node.body)
 
-                self.generic_visit(node)
+                self._visit_block(node.body)
 
-                self.statements_stack.pop()
                 self.current_function = old_func
 
                 end_line = getattr(node, "end_lineno", node.lineno)
@@ -87,11 +100,9 @@ class StaticInferencer(BaseInferencer):
 
                 old_func = self.current_function
                 self.current_function = node.name
-                self.statements_stack.append(node.body)
 
-                self.generic_visit(node)
+                self._visit_block(node.body)
 
-                self.statements_stack.pop()
                 self.current_function = old_func
 
                 end_line = getattr(node, "end_lineno", node.lineno)
@@ -103,9 +114,7 @@ class StaticInferencer(BaseInferencer):
                 self.outer.program_points.append(exit_point)
 
             def visit_ClassDef(self, node: ast.ClassDef) -> None:
-                self.statements_stack.append(node.body)
-                self.generic_visit(node)
-                self.statements_stack.pop()
+                self._visit_block(node.body)
 
             def visit_For(self, node: ast.For) -> None:
                 loop_point = ProgramPoint(
@@ -117,9 +126,23 @@ class StaticInferencer(BaseInferencer):
 
                 self._process_loop_rules(node, loop_point)
 
-                self.statements_stack.append(node.body)
-                self.generic_visit(node)
-                self.statements_stack.pop()
+                self._visit_block(node.body)
+                if node.orelse:
+                    self._visit_block(node.orelse)
+
+            def visit_AsyncFor(self, node: ast.AsyncFor) -> None:
+                loop_point = ProgramPoint(
+                    kind=ProgramPointKind.LOOP_HEAD,
+                    name=self.current_function,
+                    line_number=node.lineno,
+                )
+                self.outer.program_points.append(loop_point)
+
+                self._process_loop_rules(node, loop_point)
+
+                self._visit_block(node.body)
+                if node.orelse:
+                    self._visit_block(node.orelse)
 
             def visit_While(self, node: ast.While) -> None:
                 loop_point = ProgramPoint(
@@ -131,20 +154,83 @@ class StaticInferencer(BaseInferencer):
 
                 self._process_loop_rules(node, loop_point)
 
-                self.statements_stack.append(node.body)
-                self.generic_visit(node)
-                self.statements_stack.pop()
+                self._visit_block(node.body)
+                if node.orelse:
+                    self._visit_block(node.orelse)
+
+            def visit_If(self, node: ast.If) -> None:
+                self._visit_block(node.body)
+                if node.orelse:
+                    self._visit_block(node.orelse)
+
+            def visit_With(self, node: ast.With) -> None:
+                self._visit_block(node.body)
+
+            def visit_AsyncWith(self, node: ast.AsyncWith) -> None:
+                self._visit_block(node.body)
+
+            def visit_Try(self, node: ast.Try) -> None:
+                self._visit_block(node.body)
+                for handler in node.handlers:
+                    self._visit_block(handler.body)
+                if node.orelse:
+                    self._visit_block(node.orelse)
+                if node.finalbody:
+                    self._visit_block(node.finalbody)
+
+            def visit_TryStar(self, node: Any) -> None:
+                self._visit_block(node.body)
+                for handler in node.handlers:
+                    self._visit_block(handler.body)
+                if node.orelse:
+                    self._visit_block(node.orelse)
+                if node.finalbody:
+                    self._visit_block(node.finalbody)
 
             def _process_loop_rules(
-                self, loop_node: ast.For | ast.While, loop_point: ProgramPoint
+                self,
+                loop_node: ast.For | ast.AsyncFor | ast.While,
+                loop_point: ProgramPoint,
             ) -> None:
                 self._check_index_bounds(loop_node, loop_point)
                 self._check_accumulators_and_sortedness(loop_node, loop_point)
 
+            def _find_initializer(self, loop_node: ast.AST, loop_var: str) -> str | None:
+                target: ast.AST = loop_node
+                for body in reversed(self.statements_stack):
+                    target_idx = -1
+                    for i, stmt in enumerate(body):
+                        if stmt == target or any(n == target for n in ast.walk(stmt)):
+                            target_idx = i
+                            break
+
+                    if target_idx != -1:
+                        preceding = body[:target_idx]
+                        for stmt in reversed(preceding):
+                            for sub_node in ast.walk(stmt):
+                                if isinstance(sub_node, ast.Assign):
+                                    for target_name in sub_node.targets:
+                                        if (
+                                            isinstance(target_name, ast.Name)
+                                            and target_name.id == loop_var
+                                        ):
+                                            return ast.unparse(sub_node.value).strip()
+                                elif (
+                                    isinstance(sub_node, ast.AnnAssign)
+                                    and isinstance(sub_node.target, ast.Name)
+                                    and sub_node.target.id == loop_var
+                                    and sub_node.value
+                                ):
+                                    return ast.unparse(sub_node.value).strip()
+                        target = body[target_idx]
+                return None
+
             def _check_index_bounds(
-                self, loop_node: ast.For | ast.While, loop_point: ProgramPoint
+                self,
+                loop_node: ast.For | ast.AsyncFor | ast.While,
+                loop_point: ProgramPoint,
             ) -> None:
-                if isinstance(loop_node, ast.For):
+                if isinstance(loop_node, (ast.For, ast.AsyncFor)):
                     target_var = ast.unparse(loop_node.target).strip()
                     if (
                         isinstance(loop_node.iter, ast.Call)
@@ -165,9 +251,18 @@ class StaticInferencer(BaseInferencer):
                         elif len(args) >= 2:
                             start = ast.unparse(args[0]).strip()
                             limit = ast.unparse(args[1]).strip()
+                            is_negative_step = False
+                            if len(args) >= 3:
+                                is_negative_step = ast.unparse(args[2]).strip().startswith("-")
+
+                            expr = (
+                                f"{limit} <= {target_var} <= {start}"
+                                if is_negative_step
+                                else f"{start} <= {target_var} <= {limit}"
+                            )
                             invariants.append(
                                 Invariant(
-                                    expression=f"{start} <= {target_var} <= {limit}",
+                                    expression=expr,
                                     program_point=loop_point,
                                     kind=InvariantKind.RANGE,
                                     description=f"Index bound for loop variable {target_var}",
@@ -223,35 +318,9 @@ class StaticInferencer(BaseInferencer):
                                 is_increment = True
 
                         if loop_var:
-                            start_val = "0"
-                            if self.statements_stack:
-                                current_body = self.statements_stack[-1]
-                                loop_idx = current_body.index(loop_node)
-                                preceding = current_body[:loop_idx]
-
-                                for stmt in reversed(preceding):
-                                    found_init = False
-                                    for sub_node in ast.walk(stmt):
-                                        if isinstance(sub_node, ast.Assign):
-                                            for target in sub_node.targets:
-                                                if (
-                                                    isinstance(target, ast.Name)
-                                                    and target.id == loop_var
-                                                ):
-                                                    start_val = ast.unparse(sub_node.value).strip()
-                                                    found_init = True
-                                                    break
-                                        elif (
-                                            isinstance(sub_node, ast.AnnAssign)
-                                            and isinstance(sub_node.target, ast.Name)
-                                            and sub_node.target.id == loop_var
-                                            and sub_node.value
-                                        ):
-                                            start_val = ast.unparse(sub_node.value).strip()
-                                            found_init = True
-                                            break
-                                    if found_init:
-                                        break
+                            start_val = self._find_initializer(loop_node, loop_var)
+                            if start_val is None:
+                                return
 
                             if is_increment:
                                 expr = f"{start_val} <= {loop_var} <= {limit}"
@@ -268,10 +337,12 @@ class StaticInferencer(BaseInferencer):
                             )
 
             def _check_accumulators_and_sortedness(
-                self, loop_node: ast.For | ast.While, loop_point: ProgramPoint
+                self,
+                loop_node: ast.For | ast.AsyncFor | ast.While,
+                loop_point: ProgramPoint,
             ) -> None:
                 loop_var = None
-                if isinstance(loop_node, ast.For):
+                if isinstance(loop_node, (ast.For, ast.AsyncFor)):
                     loop_var = ast.unparse(loop_node.target).strip()
                 elif isinstance(loop_node, ast.While) and isinstance(loop_node.test, ast.Compare):
                     if isinstance(loop_node.test.left, ast.Name):
@@ -279,10 +350,9 @@ class StaticInferencer(BaseInferencer):
                     elif isinstance(loop_node.test.comparators[0], ast.Name):
                         loop_var = loop_node.test.comparators[0].id
 
-                for child in ast.walk(loop_node):
-                    if child == loop_node:
-                        continue
+                loop_children = _get_loop_children(loop_node)
 
+                for child in loop_children:
                     acc_name = None
                     op_kind = None
                     expr_node = None
@@ -352,13 +422,9 @@ class StaticInferencer(BaseInferencer):
                             built_list = attr_node.value.id
 
                             has_ordering_check = False
-                            for body_node in ast.walk(loop_node):
+                            for body_node in loop_children:
                                 if isinstance(body_node, ast.Compare):
-                                    operands = (
-                                        [body_node.test.left]
-                                        if hasattr(body_node, "test")
-                                        else [body_node.left]
-                                    )
+                                    operands = [body_node.left]
                                     operands.extend(body_node.comparators)
 
                                     for op_node in operands:

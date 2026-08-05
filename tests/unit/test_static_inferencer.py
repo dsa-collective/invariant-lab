@@ -1,7 +1,16 @@
 """Unit tests for the StaticInferencer static invariant candidate generator."""
 
+import pytest
+
 from invariant_lab.models.domain import InvariantKind, ProgramPointKind
 from invariant_lab.static_inferencer import StaticInferencer
+
+
+def test_syntax_error() -> None:
+    """Test that invalid python code raises SyntaxError."""
+    inferencer = StaticInferencer()
+    with pytest.raises(SyntaxError):
+        inferencer.infer("def invalid_code(:")
 
 
 def test_index_bounds_for_loops() -> None:
@@ -152,13 +161,6 @@ def test_program_point_identification() -> None:
     assert exit_pt.name == "async_func"
 
 
-def test_syntax_error() -> None:
-    """Test that invalid python code results in an empty list of invariants."""
-    inferencer = StaticInferencer()
-    invariants = inferencer.infer("def invalid_code(:")
-    assert invariants == []
-
-
 def test_class_definition() -> None:
     """Test that loops inside class methods are correctly processed."""
     inferencer = StaticInferencer()
@@ -269,3 +271,69 @@ def test_prefix_sortedness_insert() -> None:
     invariants = inferencer.infer(code)
     assert len(invariants) == 1
     assert invariants[0].expression == "is_sorted(res)"
+
+
+def test_while_loop_nested_in_control_flow() -> None:
+    """Test while loops nested inside if, try, and with statements."""
+    inferencer = StaticInferencer()
+    code = (
+        "def run(n, flag):\n"
+        "    i = 0\n"
+        "    if flag:\n"
+        "        try:\n"
+        "            with lock:\n"
+        "                while i < n:\n"
+        "                    i += 1\n"
+        "        except Exception:\n"
+        "            pass\n"
+    )
+    invariants = inferencer.infer(code)
+    assert len(invariants) == 1
+    assert invariants[0].expression == "0 <= i <= n"
+
+
+def test_nested_loop_accumulator_attribution() -> None:
+    """Test that accumulator updates inside a nested loop are not attributed to outer loop."""
+    inferencer = StaticInferencer()
+    code = (
+        "def matrix_sum(grid):\n"
+        "    total = 0\n"
+        "    for i in range(len(grid)):\n"
+        "        for j in range(len(grid[i])):\n"
+        "            total += grid[i][j]\n"
+    )
+    invariants = inferencer.infer(code)
+    outer_invariants = [inv for inv in invariants if inv.program_point.line_number == 3]
+    inner_invariants = [inv for inv in invariants if inv.program_point.line_number == 4]
+
+    assert len(outer_invariants) == 1
+    assert outer_invariants[0].expression == "0 <= i <= len(grid)"
+
+    assert len(inner_invariants) == 2
+    assert any(inv.expression == "total == sum(grid[i][:j])" for inv in inner_invariants)
+
+
+def test_range_negative_step() -> None:
+    """Test range loops with negative step yield valid satisfiable bounds."""
+    inferencer = StaticInferencer()
+    code = "def run(n):\n    for i in range(n, 0, -1):\n        pass\n"
+    invariants = inferencer.infer(code)
+    assert len(invariants) == 1
+    assert invariants[0].expression == "0 <= i <= n"
+
+
+def test_while_loop_no_initializer_parameter() -> None:
+    """Test that a loop variable without a visible initializer is not assumed to start at 0."""
+    inferencer = StaticInferencer()
+    code = "def run(i, n):\n    while i < n:\n        i += 1\n"
+    invariants = inferencer.infer(code)
+    assert len(invariants) == 0
+
+
+def test_async_for_loop() -> None:
+    """Test candidate generation for async for loops."""
+    inferencer = StaticInferencer()
+    code = "async def run(arr):\n    async for i in range(len(arr)):\n        pass\n"
+    invariants = inferencer.infer(code)
+    assert len(invariants) == 1
+    assert invariants[0].expression == "0 <= i <= len(arr)"
