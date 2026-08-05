@@ -9,6 +9,7 @@ from invariant_lab.models.domain import (
     ProgramPoint,
     ProgramPointKind,
 )
+from invariant_lab.static_inferencer import StaticInferencer
 
 __version__ = "0.1.0"
 
@@ -20,4 +21,5 @@ __all__ = [
     "InvariantResult",
     "ProgramPoint",
     "ProgramPointKind",
+    "StaticInferencer",
 ]
